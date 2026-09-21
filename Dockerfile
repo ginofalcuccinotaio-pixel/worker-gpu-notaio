@@ -36,8 +36,8 @@ RUN mkdir -p /app/models
 # Esto evita que la VM pierda tiempo bajándolo en cada arranque.
 RUN python3 -c 'from faster_whisper import WhisperModel; WhisperModel("large-v3", device="cpu", compute_type="int8")'
 
-# 7. EL CEREBRO: Copiamos el script de lógica que recuperamos.
-# Recordá que este es el archivo donde vas a aplicar los fixes de la v2.12.
+# 7. EL CEREBRO: Copiamos el paquete modular y el script de entrada.
+COPY worker/ ./worker/
 COPY gpu_worker.py .
 
 # 8. EJECUCIÓN: El comando que inicia el procesamiento discursivo.
