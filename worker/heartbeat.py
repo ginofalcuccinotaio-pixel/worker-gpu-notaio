@@ -1,52 +1,32 @@
-import threading
 import time
-from typing import Optional
-from worker.client import BackendClient
+import threading
 from worker.config import HEARTBEAT_INTERVAL_SECONDS
+from worker.client import BackendClient
 
 class HeartbeatManager:
     """
-    Gestiona un hilo secundario que envía latidos periódicos al backend
-    mientras una sesión se encuentra en procesamiento activo.
+    Hilo daemon que emite pulsos periódicos de actividad al backend
+    mientras una sesión se encuentra en procesamiento.
     """
-    def __init__(self, client: BackendClient, session_id: int, interval_seconds: int = HEARTBEAT_INTERVAL_SECONDS):
+    def __init__(self, client: BackendClient, session_id: int, interval: int = HEARTBEAT_INTERVAL_SECONDS):
         self.client = client
         self.session_id = session_id
-        self.interval = interval_seconds
-        self._stop_event = threading.Event()
-        self._thread: Optional[threading.Thread] = None
+        self.interval = interval
+        self.stop_event = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
 
     def start(self):
-        """Inicia el envío periódico de latidos."""
-        self._stop_event.clear()
-        self._thread = threading.Thread(
-            target=self._run,
-            name=f"heartbeat-session-{self.session_id}",
-            daemon=True
-        )
-        self._thread.start()
-        print(f"💓 Heartbeat iniciado para sesión {self.session_id} (cada {self.interval}s)")
+        self.thread.start()
 
     def stop(self):
-        """Detiene el hilo de latidos."""
-        if self._thread and self._thread.is_alive():
-            self._stop_event.set()
-            self._thread.join(timeout=2.0)
-            print(f"🛑 Heartbeat detenido para sesión {self.session_id}")
+        self.stop_event.set()
+        self.thread.join(timeout=2)
 
     def _run(self):
-        while not self._stop_event.is_set():
-            # Espera el intervalo o despierta si se solicita parar
-            if self._stop_event.wait(timeout=self.interval):
+        while not self.stop_event.is_set():
+            time.sleep(self.interval)
+            if self.stop_event.is_set():
                 break
-            try:
-                self.client.send_heartbeat(self.session_id)
-            except Exception as e:
-                print(f"⚠️ Error inesperado en hilo de heartbeat: {e}")
-
-    def __enter__(self):
-        self.start()
-        return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        self.stop()
+            success = self.client.send_heartbeat(self.session_id)
+            status_emoji = "💓" if success else "💔"
+            print(f"{status_emoji} [Sesión {self.session_id}] Heartbeat emitido al backend.")
