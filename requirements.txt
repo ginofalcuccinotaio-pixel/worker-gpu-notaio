@@ -2,8 +2,8 @@ google-cloud-storage
 google-cloud-aiplatform
 google-genai
 requests
-pyannote.audio==3.1.1
+pyannote.audio==3.4.0
 whisperx==3.7.5
 faster-whisper>=1.1.0
-numpy<2.0
+numpy>=2.0.2,<2.1.0
 huggingface-hub>=0.23.2

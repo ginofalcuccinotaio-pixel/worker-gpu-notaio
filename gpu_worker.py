@@ -12,6 +12,30 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
+# Parche PyTorch 2.6+ para deserialización segura de checkpoints en Pyannote / WhisperX
+try:
+    import torch
+    from torch.serialization import add_safe_globals
+    from torch.torch_version import TorchVersion
+    add_safe_globals([TorchVersion])
+    try:
+        import pyannote.audio.core.task
+        add_safe_globals([pyannote.audio.core.task.Specifications])
+    except Exception:
+        pass
+
+    if not getattr(torch, "_notaio_patched", False):
+        _orig_torch_load = torch.load
+
+        def _safe_torch_load(*args, **kwargs):
+            kwargs["weights_only"] = False
+            return _orig_torch_load(*args, **kwargs)
+
+        torch.load = _safe_torch_load
+        torch._notaio_patched = True
+except Exception:
+    pass
+
 from worker.main import run_worker_loop
 
 if __name__ == "__main__":

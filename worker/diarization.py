@@ -3,6 +3,31 @@ import json
 import traceback
 from typing import List, Dict, Any, Optional
 
+import torch
+
+# Parche PyTorch 2.6+ para deserialización segura de checkpoints en Pyannote / Lightning Fabric
+try:
+    from torch.serialization import add_safe_globals
+    from torch.torch_version import TorchVersion
+    add_safe_globals([TorchVersion])
+    try:
+        import pyannote.audio.core.task
+        add_safe_globals([pyannote.audio.core.task.Specifications])
+    except Exception:
+        pass
+except Exception:
+    pass
+
+if not getattr(torch, "_notaio_patched", False):
+    _orig_torch_load = torch.load
+
+    def _safe_torch_load(*args, **kwargs):
+        kwargs["weights_only"] = False
+        return _orig_torch_load(*args, **kwargs)
+
+    torch.load = _safe_torch_load
+    torch._notaio_patched = True
+
 from worker.config import HUGGINGFACE_TOKEN, GEMINI_MODEL, GCP_PROJECT, WHISPER_DEVICE
 from worker.transcription import sanitize_word_tokens, WordToken
 

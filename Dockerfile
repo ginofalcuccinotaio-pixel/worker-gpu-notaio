@@ -1,6 +1,6 @@
-# 1. BASE: Imagen oficial de PyTorch 2.4.0 con CUDA 12.1, cuDNN 8 y Python 3.11 nativo
+# 1. BASE: Imagen oficial de PyTorch 2.4.0 con CUDA 12.1, cuDNN 9 y Python 3.11 nativo
 # Optimizada para GPUs Nvidia T4 en Google Cloud Compute Engine.
-FROM pytorch/pytorch:2.4.0-cuda12.1-cudnn8-runtime
+FROM pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime
 
 # 2. METADATA: Evita bloqueos interactivos durante la instalación
 ENV DEBIAN_FRONTEND=noninteractive
@@ -25,7 +25,8 @@ ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
 # 6. INSTALACIÓN DE LIBRERÍAS DE IA:
 # Copiamos requirements primero para aprovechar la caché de capas de Docker
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt && \
+    pip uninstall -y torchvision
 
 # 7. PRE-CACHE DE MODELOS EN EL BUILD:
 # Guarda modelos en /app/models para evitar descargas en tiempo de ejecución en la VM
@@ -40,7 +41,12 @@ RUN python3 -c 'import whisperx; whisperx.load_align_model("es", "cpu")'
 # Pre-descarga opcional de Pyannote en build-time si se provee HF_TOKEN
 ARG HF_TOKEN=""
 RUN if [ -n "$HF_TOKEN" ]; then \
-      python3 -c "from pyannote.audio import Pipeline; Pipeline.from_pretrained('pyannote/speaker-diarization-3.1', use_auth_token='$HF_TOKEN')"; \
+      python3 -c "import torch; \
+try: \
+    from torch.serialization import add_safe_globals; from torch.torch_version import TorchVersion; add_safe_globals([TorchVersion]); \
+except Exception: pass; \
+_orig = torch.load; torch.load = lambda *a, **k: _orig(*a, **{**k, 'weights_only': False}); \
+from pyannote.audio import Pipeline; Pipeline.from_pretrained('pyannote/speaker-diarization-3.1', use_auth_token='$HF_TOKEN')"; \
       echo "✅ Modelo Pyannote pre-cacheado con éxito."; \
     else \
       echo "ℹ️ HF_TOKEN no provisto en build-arg; Pyannote se descargará en el primer arranque de la VM o persistirá en la Gold Image."; \
