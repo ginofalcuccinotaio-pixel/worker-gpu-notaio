@@ -5,14 +5,11 @@ steps:
       - '--build-arg'
       - 'HF_TOKEN=${_HF_TOKEN}'
       - '-t'
-      - 'us-central1-docker.pkg.dev/webnotaio/notaio-repo/gpu-transcriber:v3.0'
-      - '-t'
-      - 'us-central1-docker.pkg.dev/webnotaio/notaio-repo/gpu-transcriber:v3.1'
+      - 'us-central1-docker.pkg.dev/webnotaio/notaio-repo/gpu-transcriber:v3.2'
       - '.'
 
 images:
-  - 'us-central1-docker.pkg.dev/webnotaio/notaio-repo/gpu-transcriber:v3.0'
-  - 'us-central1-docker.pkg.dev/webnotaio/notaio-repo/gpu-transcriber:v3.1'
+  - 'us-central1-docker.pkg.dev/webnotaio/notaio-repo/gpu-transcriber:v3.2'
 
 options:
   machineType: 'E2_HIGHCPU_8'

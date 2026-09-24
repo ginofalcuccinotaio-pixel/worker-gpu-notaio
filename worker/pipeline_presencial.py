@@ -51,12 +51,16 @@ def process_presencial_session(
         print(f"🎙️ [Sesión {session_id}] Transcribiendo audio presencial...")
         segments = whisper_engine.transcribe(local_wav, "Presencial")
         
-        # 4. Diarización acústica con Pyannote
+        # 4. Diarización acústica con Pyannote calibrada contra anisotropía
+        diarization_config = job.get("diarization_config") or job.get("diarization_params")
+        if diarization_config:
+            print(f"⚙️ [Sesión {session_id}] Overrides de diarización detectados en job: {diarization_config}")
+            
         print(f"🔍 [Sesión {session_id}] Ejecutando diarización acústica...")
         try:
-            dialogo = diarizer.diarize(local_wav, segments)
+            dialogo = diarizer.diarize(local_wav, segments, custom_config=diarization_config)
         except Exception as e:
-            print(f"⚠️ Pyannote falló para sesión {session_id} ({e}). Recurriendo a fallback de Gemini.")
+            print(f"⚠️ Pipeline de diarización falló para sesión {session_id} ({e}). Recurriendo a fallback de Gemini.")
             dialogo = diarize_with_gemini_fallback(segments)
             
         # 5. Guardado local del JSON

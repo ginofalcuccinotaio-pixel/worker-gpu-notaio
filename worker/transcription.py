@@ -166,7 +166,10 @@ class WhisperEngine:
             "language": "es",
             "beam_size": 5,
             "vad_filter": True,
-            "vad_parameters": {"min_silence_duration_ms": 500},
+            "vad_parameters": {
+                "min_silence_duration_ms": 350,
+                "speech_pad_ms": 250,
+            },
             "word_timestamps": True,
             "condition_on_previous_text": False,     # CRÍTICO anti-loop
             "compression_ratio_threshold": 2.0,
