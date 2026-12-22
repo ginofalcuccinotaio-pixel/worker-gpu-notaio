@@ -6,6 +6,7 @@ from worker.config import BUCKET_NAME, TEMP_DIR
 from worker.storage import download_blob, upload_blob
 from worker.audio import (
     merge_ogg_to_flac,
+    mix_tracks_to_mono_wav,
     convert_audio_to_mp3,
     split_stereo_channels
 )
@@ -23,20 +24,52 @@ def is_patient_track(track: Dict[str, Any]) -> bool:
     fname = os.path.basename(track.get("gcs_path") or "").lower()
     return any(k in t_type or k in fname for k in ("guest", "patient", "paciente"))
 
-def resolve_virtual_tracks(tracks: List[Dict[str, Any]], session_id: int) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Identifica con precisión los tracks del Host (Terapeuta) y Guest (Paciente)."""
-    t_track = next((t for t in tracks if is_therapist_track(t)), None)
-    p_track = next((t for t in tracks if is_patient_track(t)), None)
-    
-    if not t_track or not p_track:
-        if len(tracks) >= 2:
-            print(f"ℹ️ [Sesión {session_id}] Asignando tracks por orden por defecto: Track 0 -> Terapeuta, Track 1 -> Paciente")
-            t_track = tracks[0]
-            p_track = tracks[1]
+def resolve_virtual_track_groups(tracks: List[Dict[str, Any]], session_id: int) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """
+    Agrupa todos los tracks del Host (Terapeuta) y del Guest (Paciente) deduplicando por gcs_path.
+    Soporta sesiones con 3+ tracks cuando un participante cambia de micrófono o se reconecta.
+    """
+    deduped: List[Dict[str, Any]] = []
+    seen_paths = set()
+    for t in tracks or []:
+        gpath = t.get("gcs_path")
+        if not gpath or gpath in seen_paths:
+            continue
+        seen_paths.add(gpath)
+        deduped.append(t)
+
+    if len(deduped) < 2:
+        raise ValueError(f"Sesión virtual {session_id} requiere al menos 2 tracks distintos (encontrados: {len(deduped)})")
+
+    t_tracks: List[Dict[str, Any]] = []
+    p_tracks: List[Dict[str, Any]] = []
+    unmatched: List[Dict[str, Any]] = []
+
+    for t in deduped:
+        if is_therapist_track(t):
+            t_tracks.append(t)
+        elif is_patient_track(t):
+            p_tracks.append(t)
         else:
-            raise ValueError(f"Sesión virtual {session_id} requiere al menos 2 tracks (encontrados: {len(tracks)})")
-            
-    return t_track, p_track
+            unmatched.append(t)
+
+    for u in unmatched:
+        if not t_tracks:
+            t_tracks.append(u)
+        else:
+            p_tracks.append(u)
+
+    # Si todos quedaron de un mismo lado por nombres atípicos, repartir el primero y el resto
+    if not t_tracks and len(p_tracks) >= 2:
+        print(f"ℹ️ [Sesión {session_id}] Sin track explícito de Host; asignando Track 0 -> Terapeuta.")
+        t_tracks = [p_tracks.pop(0)]
+    elif not p_tracks and len(t_tracks) >= 2:
+        print(f"ℹ️ [Sesión {session_id}] Sin track explícito de Guest; asignando último track -> Paciente.")
+        p_tracks = [t_tracks.pop(-1)]
+
+    t_tracks.sort(key=lambda x: (x.get("started_at") or 0, x.get("id") or 0))
+    p_tracks.sort(key=lambda x: (x.get("started_at") or 0, x.get("id") or 0))
+    return t_tracks, p_tracks
 
 def build_virtual_dialogue(terapeuta_segments: List[Any], paciente_segments: List[Any]) -> List[Dict[str, Any]]:
     """Combina los segmentos de Whisper de ambos canales en un diálogo cronológico ordenado con detalle palabra por palabra."""
@@ -101,26 +134,51 @@ def process_virtual_session(job: Dict[str, Any], whisper_engine: WhisperEngine) 
     os.makedirs(session_dir, exist_ok=True)
     
     try:
-        t_track, p_track = resolve_virtual_tracks(tracks, session_id)
-        
-        local_t_ogg = os.path.join(session_dir, "terapeuta.ogg")
-        local_p_ogg = os.path.join(session_dir, "paciente.ogg")
+        t_tracks, p_tracks = resolve_virtual_track_groups(tracks, session_id)
+
         local_flac = os.path.join(session_dir, "session_merged.flac")
         local_mp3 = os.path.join(session_dir, "audio.mp3")
         left_wav = os.path.join(session_dir, "left.wav")
         right_wav = os.path.join(session_dir, "right.wav")
         output_json = os.path.join(session_dir, "diarized_transcript.json")
-        
-        # 1. Descarga desde GCS
-        print(f"📥 [Sesión {session_id}] Descargando tracks virtuales (Terapeuta / Paciente)...")
-        download_blob(BUCKET_NAME, t_track["gcs_path"], local_t_ogg)
-        download_blob(BUCKET_NAME, p_track["gcs_path"], local_p_ogg)
-        
+
+        # 1. Descarga de todos los tracks desde GCS
+        print(
+            f"📥 [Sesión {session_id}] Descargando tracks virtuales "
+            f"(Terapeuta: {len(t_tracks)}, Paciente: {len(p_tracks)})..."
+        )
+        t_downloaded: List[Tuple[str, int]] = []
+        for idx, tr in enumerate(t_tracks):
+            ext = os.path.splitext(tr["gcs_path"])[1] or ".ogg"
+            lpath = os.path.join(session_dir, f"terapeuta_{idx}{ext}")
+            download_blob(BUCKET_NAME, tr["gcs_path"], lpath)
+            t_downloaded.append((lpath, tr.get("started_at", 0) or 0))
+
+        p_downloaded: List[Tuple[str, int]] = []
+        for idx, tr in enumerate(p_tracks):
+            ext = os.path.splitext(tr["gcs_path"])[1] or ".ogg"
+            lpath = os.path.join(session_dir, f"paciente_{idx}{ext}")
+            download_blob(BUCKET_NAME, tr["gcs_path"], lpath)
+            p_downloaded.append((lpath, tr.get("started_at", 0) or 0))
+
+        # 1.1 Si un participante tiene múltiples tracks (reconexión / cambio de mic), pre-mezclar su canal
+        if len(t_downloaded) == 1:
+            t_final_path, t_start = t_downloaded[0]
+        else:
+            print(f"🔗 [Sesión {session_id}] Unificando {len(t_downloaded)} tracks del Terapeuta...")
+            t_final_path = os.path.join(session_dir, "terapeuta_combined.wav")
+            t_start = mix_tracks_to_mono_wav(t_downloaded, t_final_path)
+
+        if len(p_downloaded) == 1:
+            p_final_path, p_start = p_downloaded[0]
+        else:
+            print(f"🔗 [Sesión {session_id}] Unificando {len(p_downloaded)} tracks del Paciente...")
+            p_final_path = os.path.join(session_dir, "paciente_combined.wav")
+            p_start = mix_tracks_to_mono_wav(p_downloaded, p_final_path)
+
         # 2. Sincronización y fusión FFmpeg
         print(f"🎛️ [Sesión {session_id}] Sincronizando y fusionando tracks en FLAC estéreo...")
-        t_start = t_track.get("started_at", 0)
-        p_start = p_track.get("started_at", 0)
-        merge_ogg_to_flac(local_t_ogg, local_p_ogg, t_start, p_start, local_flac)
+        merge_ogg_to_flac(t_final_path, p_final_path, t_start, p_start, local_flac)
         
         # 3. Conversión a MP3 para frontend
         print(f"🎵 [Sesión {session_id}] Convirtiendo a MP3 para frontend...")

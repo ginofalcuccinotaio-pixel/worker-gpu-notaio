@@ -1,5 +1,6 @@
 import sys
 import gc
+import time
 import traceback
 from worker.config import validate_config, WARMUP_MODE, HUGGINGFACE_TOKEN
 from worker.client import BackendClient
@@ -65,7 +66,15 @@ def run_worker_loop():
     while True:
         print("\n" + "=" * 60)
         print("🔍 Consultando cola de procesamiento en el backend...")
-        job = client.claim_next_job()
+        job = None
+        for attempt in range(1, 4):
+            job = client.claim_next_job()
+            if job and job.get("error") and attempt < 3:
+                wait_s = attempt * 3
+                print(f"⏳ Error transitorio reclamando trabajo ({job.get('error')}). Reintentando en {wait_s}s ({attempt}/3)...")
+                time.sleep(wait_s)
+                continue
+            break
         
         # Si no hay más sesiones en la cola, el worker concluye su labor
         if not job or not job.get("has_job"):
@@ -91,23 +100,40 @@ def run_worker_loop():
             if is_presential:
                 print(f"🎤 [Sesión {session_id}] Modo PRESENCIAL detectado.")
                 
-                # Carga lazy de Pyannote con heartbeats preventivos
+                # Carga lazy de Pyannote con heartbeats preventivos (no bloqueante: si falla, Gemini etiqueta)
                 if diarizer.pipeline is None:
                     print("🎯 Cargando Pyannote Audio 3.1 en GPU VRAM por primera vez...")
                     client.send_heartbeat(session_id)
-                    diarizer.load_pipeline()
+                    try:
+                        diarizer.load_pipeline()
+                        print("✅ Pyannote Audio 3.1 cargado en GPU VRAM con éxito.")
+                    except Exception as load_err:
+                        print(f"⚠️ No se pudo precargar Pyannote ({load_err}). Se usará etiquetado semántico con Gemini.")
                     client.send_heartbeat(session_id)
-                    print("✅ Pyannote Audio 3.1 cargado en GPU VRAM con éxito.")
                     
                 duration = process_presencial_session(job, whisper_engine, diarizer)
             else:
                 print(f"💻 [Sesión {session_id}] Modo VIRTUAL detectado (Host / Guest)...")
                 duration = process_virtual_session(job, whisper_engine)
                 
-            # Detener heartbeat y notificar finalización exitosa
+            # Detener heartbeat y notificar finalización exitosa (con reintentos ante fallos transitorios)
             heartbeat.stop()
-            client.notify_transcription_ready(session_id, duration)
-            print(f"✅ Sesión {session_id} completada exitosamente ({duration}s).")
+            notified = False
+            for attempt in range(1, 4):
+                if client.notify_transcription_ready(session_id, duration):
+                    notified = True
+                    break
+                if attempt < 3:
+                    wait_s = attempt * 5
+                    print(f"⏳ Reintentando webhook transcription-ready para sesión {session_id} en {wait_s}s ({attempt}/3)...")
+                    time.sleep(wait_s)
+
+            if notified:
+                print(f"✅ Sesión {session_id} completada exitosamente ({duration}s).")
+            else:
+                err_msg = "No se pudo confirmar transcription-ready con el backend tras 3 intentos."
+                print(f"❌ [Sesión {session_id}] {err_msg}")
+                client.report_failure(session_id, err_msg)
             
         except Exception as e:
             heartbeat.stop()

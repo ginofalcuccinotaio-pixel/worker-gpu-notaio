@@ -54,10 +54,22 @@ class BackendClient:
     def notify_transcription_ready(self, session_id: int, duration_seconds: int) -> bool:
         """Notifica al backend que la transcripción está lista para gatillar el resumen clínico."""
         url = f"{self.backend_url}/webhook/transcription-ready/{session_id}"
-        payload = {"duration": int(duration_seconds)}
+        payload = {
+            "secret": self.secret,
+            "duration": int(duration_seconds),
+        }
+        headers = {
+            "x-internal-secret": self.secret or "",
+        }
         try:
-            response = requests.post(url, json=payload, timeout=60)
-            return response.status_code == 200
+            response = requests.post(url, json=payload, headers=headers, timeout=120)
+            if response.status_code != 200:
+                print(
+                    f"⚠️ Webhook transcription-ready rechazado para sesión {session_id}: "
+                    f"HTTP {response.status_code} - {response.text[:300]}"
+                )
+                return False
+            return True
         except Exception as e:
             print(f"❌ Excepción en webhook transcription-ready para sesión {session_id}: {e}")
             return False

@@ -6,7 +6,8 @@ from worker.config import BUCKET_NAME, TEMP_DIR
 from worker.storage import download_blob, upload_blob
 from worker.audio import convert_webm_to_wav, convert_audio_to_mp3
 from worker.transcription import WhisperEngine
-from worker.diarization import PyannoteDiarizer, diarize_with_gemini_fallback
+from worker.diarization import PyannoteDiarizer
+from worker.corrector_semantico_presencial import corregir_diarizacion_presencial
 
 def process_presencial_session(
     job: Dict[str, Any],
@@ -57,11 +58,10 @@ def process_presencial_session(
             print(f"⚙️ [Sesión {session_id}] Overrides de diarización detectados en job: {diarization_config}")
             
         print(f"🔍 [Sesión {session_id}] Ejecutando diarización acústica...")
-        try:
-            dialogo = diarizer.diarize(local_wav, segments, custom_config=diarization_config)
-        except Exception as e:
-            print(f"⚠️ Pipeline de diarización falló para sesión {session_id} ({e}). Recurriendo a fallback de Gemini.")
-            dialogo = diarize_with_gemini_fallback(segments)
+        dialogo = diarizer.diarize(local_wav, segments, custom_config=diarization_config)
+
+        # 4.1 Mapeo global de roles (Terapeuta/Paciente) y corrección semántica con Gemini
+        dialogo = corregir_diarizacion_presencial(dialogo, session_id=session_id)
             
         # 5. Guardado local del JSON
         with open(output_json, "w", encoding="utf-8") as f:

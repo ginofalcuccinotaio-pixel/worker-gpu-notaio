@@ -9,3 +9,5 @@ __pycache__
 venv
 ENV
 .env
+*.json
+test_*.py
