@@ -21,8 +21,8 @@ INTERNAL_WORKER_SECRET = os.environ.get("INTERNAL_WORKER_SECRET")
 HUGGINGFACE_TOKEN = os.environ.get("HUGGINGFACE_TOKEN")
 WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "large-v3-turbo")
 WHISPER_DEVICE = os.environ.get("WHISPER_DEVICE", "cuda")
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite")
-GCP_PROJECT = os.environ.get("GCP_PROJECT", "webnotaio")
+GEMINI_MODEL = (os.environ.get("GEMINI_MODEL") or "gemini-3-flash-preview").strip()
+GCP_PROJECT = (os.environ.get("GCP_PROJECT") or os.environ.get("GOOGLE_CLOUD_PROJECT") or "webnotaio").strip()
 ENABLE_SEMANTIC_CORRECTOR = os.environ.get("ENABLE_SEMANTIC_CORRECTOR", "true").lower() == "true"
 
 # Rutas temporales y comportamiento

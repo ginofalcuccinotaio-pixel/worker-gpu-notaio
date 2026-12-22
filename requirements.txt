@@ -1,6 +1,6 @@
 google-cloud-storage
 google-cloud-aiplatform
-google-genai
+google-genai>=1.62.0
 requests
 pyannote.audio==3.4.0
 whisperx==3.7.5
